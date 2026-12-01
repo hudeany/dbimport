@@ -15,7 +15,8 @@ Mandatory parameters for database import
 Optional parameters for database import
 	-data: Declare importfilepathOrData explicitly as inline data (No filepath)
 	-x importDataFormat: Data import format, default format is detected by file extension or, if it cannot be detected, default is CSV
-		importDataFormat: CSV | JSON | YAML | XML | SQL | EXCEL | ODS | VCF | KDBX
+		importDataFormat: CSV | JSON | YAML | XML | SQL | EXCEL | ODS | VCF | KDBX | PARQUET
+		PARQUET files (.parquet) are read typed (numbers, dates, timestamps, binary data), no inline data
 	-dp <datapath>: Optional datapath within the XML-Data (XPath), JSON-Data, YAML-Data or EXCEL/ODS-Data (Sheetname)
 		Excel/ODS data starts at the first non empty row and ends at the first empty row, only columns with a header name are imported
 	-sp <schemaFilePath>: Optional path to schema file for XML (XSD) or JSON

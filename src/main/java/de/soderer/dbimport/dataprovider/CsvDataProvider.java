@@ -13,14 +13,14 @@ import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import de.soderer.csv.CsvDataException;
+import de.soderer.csv.CsvFormat;
+import de.soderer.csv.CsvReader;
+import de.soderer.csv.CsvWriter;
 import de.soderer.dbimport.DbImportException;
 import de.soderer.utilities.StringUtilities;
 import de.soderer.utilities.Tuple;
 import de.soderer.utilities.Utilities;
-import de.soderer.utilities.csv.CsvDataException;
-import de.soderer.utilities.csv.CsvFormat;
-import de.soderer.utilities.csv.CsvReader;
-import de.soderer.utilities.csv.CsvWriter;
 import de.soderer.utilities.db.data.DbColumnType;
 import de.soderer.zip.TarGzUtilities;
 import de.soderer.zip.Zip4jUtilities;

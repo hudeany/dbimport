@@ -1941,6 +1941,31 @@ public class DbImportGui extends UpdateableGuiApplication {
 					schemaFileButton.setEnabled(false);
 					kdbxPasswordField.setEnabled(true);
 					break;
+				case PARQUET:
+					separatorCombo.setEnabled(false);
+					stringQuoteCombo.setEnabled(false);
+					escapeStringQuoteCombo.setEnabled(false);
+					interpretEscapeSequencesBox.setEnabled(false);
+					noHeadersBox.setEnabled(false);
+					nullValueStringCombo.setEnabled(false);
+					allowUnderfilledLinesBox.setEnabled(false);
+					removeSurplusEmptyTrailingColumnsBox.setEnabled(false);
+					tableNameField.setEnabled(true);
+					createTableBox.setEnabled(true);
+					updateWithNullDataBox.setEnabled(true);
+					trimDataBox.setEnabled(false);
+					importModeCombo.setEnabled(true);
+					duplicateModeCombo.setEnabled(true);
+					keyColumnsField.setEnabled(true);
+					mappingField.setEnabled(true);
+					additionalInsertValuesField.setEnabled(true);
+					additionalUpdateValuesField.setEnabled(true);
+					// Parquet is typed and has no data path (rejected by DbImportDefinition.checkParameters())
+					dataPathField.setEnabled(false);
+					schemaFilePathField.setEnabled(false);
+					schemaFileButton.setEnabled(false);
+					kdbxPasswordField.setEnabled(false);
+					break;
 				case ODS:
 					separatorCombo.setEnabled(false);
 					stringQuoteCombo.setEnabled(false);

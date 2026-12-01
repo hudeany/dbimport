@@ -16,11 +16,13 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Time;
 import java.sql.Timestamp;
 import java.time.DateTimeException;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.MonthDay;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
@@ -1965,6 +1967,39 @@ public class DbImportWorker extends WorkerSimple<Boolean> {
 			final Timestamp value = Timestamp.valueOf(localDateTimeValueForDb);
 			preparedStatement.setTimestamp(columnIndex, value);
 			batchValueItem.add(value);
+		} else if (dataValue instanceof LocalDate) {
+			// Typed date values (e.g. from Parquet files) have no time and therefore no time zone conversion
+			if (simpleDataType == DbSimpleDataType.String) {
+				setStringParameter(preparedStatement, columnIndex, dataValue.toString());
+				batchValueItem.add(dataValue.toString());
+			} else if (simpleDataType == DbSimpleDataType.DateTime) {
+				final Timestamp value = Timestamp.valueOf(((LocalDate) dataValue).atStartOfDay());
+				preparedStatement.setTimestamp(columnIndex, value);
+				batchValueItem.add(value);
+			} else {
+				final java.sql.Date value = java.sql.Date.valueOf((LocalDate) dataValue);
+				preparedStatement.setDate(columnIndex, value);
+				batchValueItem.add(value);
+			}
+		} else if (dataValue instanceof LocalTime) {
+			// Typed time values (e.g. from Parquet files), stored as text in text columns to keep the fractions of seconds
+			if (simpleDataType == DbSimpleDataType.String) {
+				// Always with seconds ("00:00:00" instead of "00:00" of LocalTime.toString())
+				final String value = DateTimeFormatter.ISO_LOCAL_TIME.format((LocalTime) dataValue);
+				setStringParameter(preparedStatement, columnIndex, value);
+				batchValueItem.add(value);
+			} else {
+				final Time value = Time.valueOf((LocalTime) dataValue);
+				preparedStatement.setTime(columnIndex, value);
+				batchValueItem.add(value);
+			}
+		} else if (dataValue instanceof byte[]) {
+			// Typed binary values (e.g. from Parquet files), setObject() is not supported for blobs by all drivers
+			if (maxBlobSize >= 0 && maxBlobSize < ((byte[]) dataValue).length) {
+				throw new DbImportException("Binary data is too big for current database settings for column '" + columnName + "': " + ((byte[]) dataValue).length);
+			}
+			preparedStatement.setBytes(columnIndex, (byte[]) dataValue);
+			batchValueItem.add(dataValue);
 		} else if (dataValue instanceof Number && simpleDataType == DbSimpleDataType.Float) {
 			// Keep the right precision when inserting a float value to a double column
 			double value;
@@ -1990,6 +2025,17 @@ public class DbImportWorker extends WorkerSimple<Boolean> {
 		return itemToCloseAfterwards;
 	}
 
+	/**
+	 * Sets a text parameter, with setString() for the vendors, which do not support setNString().
+	 */
+	private void setStringParameter(final PreparedStatement preparedStatement, final int columnIndex, final String value) throws SQLException {
+		if (dbDefinition.getDbVendor() == DbVendor.SQLite || dbDefinition.getDbVendor() == DbVendor.Derby || dbDefinition.getDbVendor() == DbVendor.PostgreSQL) {
+			preparedStatement.setString(columnIndex, value);
+		} else {
+			preparedStatement.setNString(columnIndex, value);
+		}
+	}
+
 	private void setNullParameter(final PreparedStatement preparedStatement, final int columnIndex, final DbSimpleDataType simpleDataType) throws SQLException {
 		if (simpleDataType == DbSimpleDataType.String) {
 			preparedStatement.setNull(columnIndex, java.sql.Types.VARCHAR);
@@ -2010,6 +2056,28 @@ public class DbImportWorker extends WorkerSimple<Boolean> {
 				preparedStatement.setNull(columnIndex, java.sql.Types.BLOB);
 			} else {
 				preparedStatement.setNull(columnIndex, 0);
+			}
+		} else if (dbDefinition.getDbVendor() == DbVendor.Derby) {
+			// Derby does not support the unspecific type 0 ("The data type '0' is not supported"), so null values in
+			// non text columns failed
+			if (simpleDataType == DbSimpleDataType.Date) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.DATE);
+			} else if (simpleDataType == DbSimpleDataType.DateTime) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.TIMESTAMP);
+			} else if (simpleDataType == DbSimpleDataType.Float) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.DOUBLE);
+			} else if (simpleDataType == DbSimpleDataType.Integer) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.INTEGER);
+			} else if (simpleDataType == DbSimpleDataType.BigInteger) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.BIGINT);
+			} else if (simpleDataType == DbSimpleDataType.Clob) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.CLOB);
+			} else if (simpleDataType == DbSimpleDataType.Blob) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.BLOB);
+			} else if (simpleDataType == DbSimpleDataType.Boolean) {
+				preparedStatement.setNull(columnIndex, java.sql.Types.BOOLEAN);
+			} else {
+				preparedStatement.setNull(columnIndex, java.sql.Types.VARCHAR);
 			}
 		} else {
 			preparedStatement.setNull(columnIndex, 0);

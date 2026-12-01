@@ -2,13 +2,13 @@
 
 **Import data from files into relational and NoSQL databases: from the command line, an interactive console menu or a Swing GUI.**
 
-DbImport reads CSV, JSON, YAML, XML, Excel, ODS, vCard, KeePass and SQL files (optionally compressed) and writes them into a database table. It maps the data to the table columns, detects duplicates via key columns, inserts or updates existing rows and can create missing tables on the fly.
+DbImport reads CSV, JSON, YAML, XML, Excel, ODS, vCard, KeePass, Apache Parquet and SQL files (optionally compressed) and writes them into a database table. It maps the data to the table columns, detects duplicates via key columns, inserts or updates existing rows and can create missing tables on the fly.
 
 ---
 
 ## Features
 
-- **Many data formats**: CSV, JSON, YAML, XML, SQL scripts, Excel (XLS/XLSX), OpenDocument spreadsheets, vCards and KeePass databases
+- **Many data formats**: CSV, JSON, YAML, XML, SQL scripts, Excel (XLS/XLSX), OpenDocument spreadsheets, vCards, KeePass databases and Apache Parquet files
 - **Compressed input**: zip (also password protected, AES or ZipCrypto), tar.gz, tgz and gz
 - **10 database vendors**: MySQL, MariaDB, Oracle, PostgreSQL, MS SQL Server, Firebird, SQLite, Derby, HSQL and Cassandra
 - **Flexible mapping**: automapping by column name or explicit mappings with formats for dates, decimals, files (blobs/clobs), lowercase, uppercase and email
@@ -34,6 +34,7 @@ DbImport reads CSV, JSON, YAML, XML, Excel, ODS, vCard, KeePass and SQL files (o
 | OpenDocument Spreadsheet | `.ods` | Optional sheet name (`-dp`), see [Spreadsheets](#spreadsheets-excel-and-ods) |
 | vCard | `.vcf` | One data item per vCard |
 | KeePass | `.kdbx` | Password via `-kdbxpassword`, optional group path of each entry as data property via `-kdbxgrouppath` |
+| Apache Parquet | `.parquet` | Typed columns, no date or decimal formats needed, see [Parquet files](#parquet-files) |
 
 The format is detected by the file extension. If it cannot be detected, CSV is used. You can always set it explicitly with `-x`.
 
@@ -106,6 +107,12 @@ java -jar DbImport.jar -kdbxpassword 'secret' -kdbxgrouppath kdbx_group -create 
   postgresql localhost mydb myuser -table accounts -import ./accounts.kdbx
 ```
 
+Import a Parquet file (e.g. exported by DbExport, Spark, pandas or DuckDB) and create the table from its column types:
+
+```bash
+java -jar DbImport.jar -create postgresql localhost mydb myuser -table orders -import ./orders.parquet
+```
+
 Import with an explicit mapping and formats:
 
 ```bash
@@ -135,8 +142,8 @@ java -jar DbImport.jar [optional parameters] dbtype hostname[:port] dbname usern
 
 | Parameter | Description |
 |---|---|
-| `-data` | Declare `importfilepathOrData` explicitly as inline data (no file path) |
-| `-x format` | Data format: `CSV` \| `JSON` \| `YAML` \| `XML` \| `SQL` \| `EXCEL` \| `ODS` \| `VCF` \| `KDBX` (default: by file extension, otherwise CSV) |
+| `-data` | Declare `importfilepathOrData` explicitly as inline data (no file path, not for the binary formats `KDBX` and `PARQUET`) |
+| `-x format` | Data format: `CSV` \| `JSON` \| `YAML` \| `XML` \| `SQL` \| `EXCEL` \| `ODS` \| `VCF` \| `KDBX` \| `PARQUET` (default: by file extension, otherwise CSV) |
 | `-dp datapath` | Data path within XML (XPath), JSON or YAML data, or the sheet name of Excel/ODS data |
 | `-sp schemaFilePath` | Schema file to validate XML (XSD) or JSON data |
 | `-e encoding` | Encoding of CSV, JSON and YAML data and of clob files (default: UTF-8) |
@@ -256,6 +263,30 @@ Before inserting, DbImport checks that every NOT NULL column without default val
 - Numbers, dates and booleans keep their type. Cells formatted as time only are imported as text `HH:mm:ss`. Formulas are imported by their last calculated result.
 - Merged cells: only the top left cell contains the value, the other cells are empty.
 - Empty cells are imported as null (Excel) or empty text (ODS). Use `-n ''` to import empty ODS cells as null.
+
+## Parquet files
+
+- Parquet files are read without any external library (no Apache Parquet or Hadoop dependencies). Supported compressions within the file: uncompressed, Snappy, GZIP, ZSTD, LZ4 and LZ4_RAW.
+- The values keep their types, so no date patterns or decimal delimiters are needed in the mapping:
+
+| Parquet type | Imported as |
+|---|---|
+| `BOOLEAN` | Boolean |
+| `INT32`, `INT64` | Integer, big integer |
+| `FLOAT`, `DOUBLE` | Floating point number |
+| `DECIMAL` | Decimal number |
+| `STRING` | Text |
+| `BINARY` | Binary data (blob) |
+| `UUID` | Text |
+| `DATE` | Date |
+| `TIME` | Time (text `HH:mm:ss` in text columns) |
+| `TIMESTAMP` | Date time in the import data time zone (`-idtz`) |
+| `TIMESTAMP` adjusted to UTC | Date time converted from UTC into the database time zone (`-dbtz`) |
+
+- With `-create` the column types of the new table are derived from the Parquet column types. Only the text columns are read to determine their maximum length; text longer than 4000 bytes becomes a clob column. Time columns are created as text columns, decimal columns with fractional digits or more than 18 digits as floating point columns.
+- Large files are not held in memory: only the current row group of the file is read. A compressed import file (e.g. `.parquet.zip`) is unpacked into a temporary file, but as Parquet files are already compressed internally, importing them uncompressed is faster.
+- With `-logerrors`, the erroneous data items are written as Parquet file with the same schema.
+- Nested columns (structs, lists, maps) are not supported.
 
 ## Further tools
 

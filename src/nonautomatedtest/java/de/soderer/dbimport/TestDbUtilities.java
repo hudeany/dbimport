@@ -20,11 +20,11 @@ import java.util.List;
 
 import javax.sql.DataSource;
 
+import de.soderer.csv.CsvFormat;
+import de.soderer.csv.CsvWriter;
 import de.soderer.utilities.IoUtilities;
 import de.soderer.utilities.StringUtilities;
 import de.soderer.utilities.Utilities;
-import de.soderer.utilities.csv.CsvFormat;
-import de.soderer.utilities.csv.CsvWriter;
 import de.soderer.utilities.db.DbUtilities;
 import de.soderer.utilities.db.data.DbVendor;
 

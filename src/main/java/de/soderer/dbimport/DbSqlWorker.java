@@ -29,7 +29,6 @@ import de.soderer.utilities.SqlScriptReader;
 import de.soderer.utilities.StringUtilities;
 import de.soderer.utilities.Tuple;
 import de.soderer.utilities.Utilities;
-import de.soderer.utilities.csv.CsvDataException;
 import de.soderer.utilities.db.DbUtilities;
 import de.soderer.utilities.db.data.DbConnectionDefinition;
 import de.soderer.utilities.db.data.DbVendor;
@@ -107,8 +106,6 @@ public class DbSqlWorker extends DbImportWorker {
 					statementsCount++;
 				}
 				itemsAmount = statementsCount;
-			} catch (final CsvDataException e) {
-				throw new DbImportException(e.getMessage(), e);
 			} catch (final Exception e) {
 				throw e;
 			}

@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Paths;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.TimeZone;
 
 import de.soderer.dbimport.dataprovider.CsvDataProvider;
@@ -14,12 +15,12 @@ import de.soderer.dbimport.dataprovider.ExcelDataProvider;
 import de.soderer.dbimport.dataprovider.JsonDataProvider;
 import de.soderer.dbimport.dataprovider.KdbxDataProvider;
 import de.soderer.dbimport.dataprovider.OdsDataProvider;
+import de.soderer.dbimport.dataprovider.ParquetDataProvider;
 import de.soderer.dbimport.dataprovider.VcfDataProvider;
 import de.soderer.dbimport.dataprovider.XmlDataProvider;
 import de.soderer.dbimport.dataprovider.YamlDataProvider;
 import de.soderer.utilities.DateUtilities;
 import de.soderer.utilities.FileDataType;
-import de.soderer.utilities.FileType;
 import de.soderer.utilities.FileUtilities;
 import de.soderer.utilities.StringUtilities;
 import de.soderer.utilities.Utilities;
@@ -76,7 +77,11 @@ public class DbImportDefinition extends DbConnectionDefinition {
 		/**
 		 * KeePass database file
 		 */
-		KDBX;
+		KDBX,
+		/**
+		 * Apache Parquet file (binary, column oriented)
+		 */
+		PARQUET;
 
 		/**
 		 * Returns the data type for its name.
@@ -1093,28 +1098,7 @@ public class DbImportDefinition extends DbConnectionDefinition {
 			throw new DbImportException("ImportFilePath or data is missing");
 		} else if (!isInlineData) {
 			if (getDataType() == null) {
-				final FileType fileType = FileUtilities.getFileTypeByExtension(getImportFilePathOrData());
-				if (fileType.getFileDataType() == FileDataType.CSV) {
-					setDataType(DataType.CSV);
-				} else if (fileType.getFileDataType() == FileDataType.JSON) {
-					setDataType(DataType.JSON);
-				} else if (fileType.getFileDataType() == FileDataType.YAML) {
-					setDataType(DataType.YAML);
-				} else if (fileType.getFileDataType() == FileDataType.EXCEL) {
-					setDataType(DataType.EXCEL);
-				} else if (fileType.getFileDataType() == FileDataType.ODS) {
-					setDataType(DataType.ODS);
-				} else if (fileType.getFileDataType() == FileDataType.XML) {
-					setDataType(DataType.XML);
-				} else if (fileType.getFileDataType() == FileDataType.SQL) {
-					setDataType(DataType.SQL);
-				} else if (fileType.getFileDataType() == FileDataType.VCF) {
-					setDataType(DataType.VCF);
-				} else if (fileType.getFileDataType() == FileDataType.KDBX) {
-					setDataType(DataType.KDBX);
-				} else {
-					setDataType(DataType.CSV);
-				}
+				setDataType(getDataTypeByFileExtension(getImportFilePathOrData()));
 			}
 
 			if (getImportFilePathOrData().contains("?") || getImportFilePathOrData().contains("*")) {
@@ -1141,6 +1125,10 @@ public class DbImportDefinition extends DbConnectionDefinition {
 					throw new DbImportException("ImportFilePath is not a file: " + importFilePathOrData);
 				}
 			}
+		}
+
+		if (isInlineData && (dataType == DataType.PARQUET || dataType == DataType.KDBX)) {
+			throw new DbImportException("Inline data is not supported for the binary data format " + dataType);
 		}
 
 		if (noHeaders && dataType != DataType.CSV && dataType != DataType.EXCEL && dataType != DataType.ODS && dataType != DataType.VCF) {
@@ -1170,6 +1158,49 @@ public class DbImportDefinition extends DbConnectionDefinition {
 	}
 
 	/**
+	 * Detects the data format by the file extension of an import file, which may be compressed (e.g. "data.json.zip").
+	 *
+	 * @param importFilePath path or name of the import file
+	 * @return the data format, CSV for unknown file extensions
+	 */
+	public static DataType getDataTypeByFileExtension(final String importFilePath) {
+		// Parquet is not known by FileUtilities, so it is detected here (also compressed, e.g. "data.parquet.zip")
+		final String lowerCaseFilePath = importFilePath == null ? "" : importFilePath.toLowerCase(Locale.ROOT);
+		for (final String compressionExtension : new String[] { "", ".zip", ".tar.gz", ".tgz", ".gz" }) {
+			if (lowerCaseFilePath.endsWith(".parquet" + compressionExtension)) {
+				return DataType.PARQUET;
+			}
+		}
+
+		final FileDataType fileDataType = FileUtilities.getFileTypeByExtension(importFilePath).getFileDataType();
+		if (fileDataType == null) {
+			// Unknown file extension (before, the worker creation failed with a NullPointerException)
+			return DataType.CSV;
+		}
+		switch (fileDataType) {
+			case EXCEL:
+				return DataType.EXCEL;
+			case JSON:
+				return DataType.JSON;
+			case YAML:
+				return DataType.YAML;
+			case KDBX:
+				return DataType.KDBX;
+			case ODS:
+				return DataType.ODS;
+			case SQL:
+				return DataType.SQL;
+			case VCF:
+				return DataType.VCF;
+			case XML:
+				return DataType.XML;
+			case CSV:
+			default:
+				return DataType.CSV;
+		}
+	}
+
+	/**
 	 * Creates and configures a worker according to the current configuration.
 	 *
 	 * @param parent parent to signal the progress to
@@ -1195,39 +1226,7 @@ public class DbImportDefinition extends DbConnectionDefinition {
 
 		DataType dataTypeToExecute = getDataType();
 		if (dataTypeToExecute == null) {
-			switch(FileUtilities.getFileTypeByExtension(importFileOrData).getFileDataType()) {
-				case CSV:
-					dataTypeToExecute = DataType.CSV;
-					break;
-				case EXCEL:
-					dataTypeToExecute = DataType.EXCEL;
-					break;
-				case JSON:
-					dataTypeToExecute = DataType.JSON;
-					break;
-				case YAML:
-					dataTypeToExecute = DataType.YAML;
-					break;
-				case KDBX:
-					dataTypeToExecute = DataType.KDBX;
-					break;
-				case ODS:
-					dataTypeToExecute = DataType.ODS;
-					break;
-				case SQL:
-					dataTypeToExecute = DataType.SQL;
-					break;
-				case VCF:
-					dataTypeToExecute = DataType.VCF;
-					break;
-				case XML:
-					dataTypeToExecute = DataType.XML;
-					break;
-				default:
-					dataTypeToExecute = DataType.CSV;
-					break;
-
-			}
+			dataTypeToExecute = getDataTypeByFileExtension(importFileOrData);
 		}
 
 		final DataProvider dataProvider;
@@ -1295,6 +1294,11 @@ public class DbImportDefinition extends DbConnectionDefinition {
 				dataProvider = new KdbxDataProvider(
 						importFileOrData,
 						getKdbxPassword());
+				break;
+			case PARQUET:
+				dataProvider = new ParquetDataProvider(
+						importFileOrData,
+						getZipPassword());
 				break;
 			case ODS:
 				dataProvider = new OdsDataProvider(

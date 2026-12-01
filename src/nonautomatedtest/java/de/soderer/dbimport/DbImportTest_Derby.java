@@ -8,6 +8,10 @@ import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.Statement;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -20,12 +24,18 @@ import de.soderer.dbimport.DbImportDefinition.DuplicateMode;
 import de.soderer.json.JsonArray;
 import de.soderer.json.JsonObject;
 import de.soderer.json.JsonWriter;
+import de.soderer.parquet.ParquetSchema;
+import de.soderer.parquet.ParquetType;
+import de.soderer.parquet.ParquetWriter;
 import de.soderer.utilities.FileUtilities;
 import de.soderer.utilities.TextUtilities;
 import de.soderer.utilities.Utilities;
 import de.soderer.utilities.db.DbUtilities;
+import de.soderer.utilities.db.data.DbColumnType;
 import de.soderer.utilities.db.data.DbConnectionDefinition;
+import de.soderer.utilities.db.data.DbSimpleDataType;
 import de.soderer.utilities.db.data.DbVendor;
+import de.soderer.utilities.db.utilities.CaseInsensitiveMap;
 import de.soderer.utilities.xml.XmlUtilities;
 
 public class DbImportTest_Derby {
@@ -36,6 +46,8 @@ public class DbImportTest_Derby {
 	public static File INPUTFILE_CSV = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.csv"));
 	public static File INPUTFILE_JSON = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.json"));
 	public static File INPUTFILE_XML = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.xml"));
+	public static File INPUTFILE_PARQUET = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.parquet"));
+	public static File INPUTFILE_PARQUET_ZIPPED = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test_tbl.parquet.zip"));
 	public static File BLOB_DATA_FILE = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "test.blob"));
 
 	@BeforeAll
@@ -54,6 +66,8 @@ public class DbImportTest_Derby {
 		INPUTFILE_CSV.delete();
 		INPUTFILE_JSON.delete();
 		INPUTFILE_XML.delete();
+		INPUTFILE_PARQUET.delete();
+		INPUTFILE_PARQUET_ZIPPED.delete();
 		BLOB_DATA_FILE.delete();
 
 		try (Connection connection = DbUtilities.createConnection(new DbConnectionDefinition(DbVendor.Derby, "", DERBY_DB_PATH, "", null), false);
@@ -72,6 +86,8 @@ public class DbImportTest_Derby {
 		INPUTFILE_CSV.delete();
 		INPUTFILE_JSON.delete();
 		INPUTFILE_XML.delete();
+		INPUTFILE_PARQUET.delete();
+		INPUTFILE_PARQUET_ZIPPED.delete();
 		BLOB_DATA_FILE.delete();
 
 		try (Connection connection = DbUtilities.createConnection(new DbConnectionDefinition(DbVendor.Derby, "", DERBY_DB_PATH, "", null), false)) {
@@ -122,6 +138,17 @@ public class DbImportTest_Derby {
 		} catch (final Exception e) {
 			e.printStackTrace();
 			throw e;
+		}
+	}
+
+	/**
+	 * Adds a check constraint, which rejects values starting with "error". Such an error is only detected by the
+	 * database, unlike too long values, which DbImport already rejects before the insert.
+	 */
+	private static void addRejectingCheckConstraint() throws Exception {
+		try (Connection connection = DbUtilities.createConnection(new DbConnectionDefinition(DbVendor.Derby, "", DERBY_DB_PATH, "", null), false);
+				Statement statement = connection.createStatement()) {
+			statement.execute("ALTER TABLE test_tbl ADD CONSTRAINT test_tbl_no_error CHECK (column_varchar NOT LIKE 'error%')");
 		}
 	}
 
@@ -916,13 +943,12 @@ public class DbImportTest_Derby {
 	public void testCsvImportBigWithErrorButNoSingleMode() {
 		try {
 			createEmptyTestTable();
+			addRejectingCheckConstraint();
 
+			// The value "error" is only rejected by the database, so the whole batch fails
 			final StringBuilder dataPart = new StringBuilder();
 			dataPart.append("1" + "\n");
-			for (int i = 0; i < 1025; i++) {
-				dataPart.append("a");
-			}
-			dataPart.append("\n");
+			dataPart.append("error" + "\n");
 			FileUtilities.write(INPUTFILE_CSV, ("column_varchar\n" + dataPart.toString()).getBytes(StandardCharsets.UTF_8));
 
 			final String mapping = "column_varchar='column_varchar'";
@@ -950,14 +976,15 @@ public class DbImportTest_Derby {
 	public void testCsvImportBigWithErrorWithSingleMode() {
 		try {
 			createEmptyTestTable();
+			addRejectingCheckConstraint();
 
+			// The value "error100" is only rejected by the database, so its batch fails and is repeated in single mode.
+			// The failed batch consumed the identity values 91 to 100, the erroneous item in single mode the value 110.
 			final StringBuilder dataPart = new StringBuilder();
 			for (int i = 1; i < 100; i++) {
 				dataPart.append(i + "\n");
 			}
-			for (int i = 0; i < 1025; i++) {
-				dataPart.append("a");
-			}
+			dataPart.append("error");
 			for (int i = 0; i < 100; i++) {
 				dataPart.append((100 + i) + "\n");
 			}
@@ -986,6 +1013,145 @@ public class DbImportTest_Derby {
 				expectedDataPart.append((i + 10) + ";;;;;;;" + i + "\n");
 			}
 
+			assertEquals(
+					"ID;COLUMN_BLOB;COLUMN_CLOB;COLUMN_DATE;COLUMN_DOUBLE;COLUMN_INTEGER;COLUMN_TIMESTAMP;COLUMN_VARCHAR\n"
+							+ expectedDataPart,
+							exportTestTable());
+		} catch (final Exception e) {
+			fail(e.getMessage());
+		}
+	}
+
+	/**
+	 * Writes a Parquet file with the columns of the test table, one row with values and one row with null values.
+	 */
+	private static void writeParquetTestFile(final File parquetFile) throws Exception {
+		final ParquetSchema schema = new ParquetSchema()
+				.withColumn("column_integer", ParquetType.INT32)
+				.withColumn("column_double", ParquetType.DOUBLE)
+				.withColumn("column_varchar", ParquetType.STRING)
+				.withColumn("column_blob", ParquetType.BINARY)
+				.withColumn("column_clob", ParquetType.STRING)
+				.withColumn("column_timestamp", ParquetType.TIMESTAMP_MICROS)
+				.withColumn("column_date", ParquetType.DATE);
+		try (ParquetWriter parquetWriter = new ParquetWriter(new FileOutputStream(parquetFile), schema)) {
+			parquetWriter.writeValues(123, 123.456, TextUtilities.GERMAN_TEST_STRING, "abc".getBytes(StandardCharsets.UTF_8), TextUtilities.GERMAN_TEST_STRING, LocalDateTime.of(2003, 2, 1, 11, 12, 13), LocalDate.of(2003, 2, 1));
+			parquetWriter.writeValues(null, null, null, null, null, null, null);
+		}
+	}
+
+	@Test
+	public void testParquetImport() {
+		try {
+			createEmptyTestTable();
+			writeParquetTestFile(INPUTFILE_PARQUET);
+
+			// Automapping by column names, the data format is detected by the file extension
+			assertEquals(0, DbImport._main(new String[] { "derby", DERBY_DB_PATH, "-table", "test_tbl", "-import", "~" + File.separator + "temp" + File.separator + "test_tbl.parquet" }));
+			assertEquals(
+					"ID;COLUMN_BLOB;COLUMN_CLOB;COLUMN_DATE;COLUMN_DOUBLE;COLUMN_INTEGER;COLUMN_TIMESTAMP;COLUMN_VARCHAR\n"
+							+ "1;" + Utilities.encodeBase64("abc".getBytes(StandardCharsets.UTF_8)) + ";\"<test_text>\";2003-02-01;123.456;123;2003-02-01 11:12:13.0;\"<test_text>\"\n"
+							+ "2;;;;;;;\n",
+							exportTestTable());
+		} catch (final Exception e) {
+			fail(e.getMessage());
+		}
+	}
+
+	@Test
+	public void testParquetImportZippedWithMapping() {
+		try {
+			createEmptyTestTable();
+			final File parquetFile = new File(Utilities.replaceUsersHome("~" + File.separator + "temp" + File.separator + "other_name.parquet"));
+			writeParquetTestFile(parquetFile);
+			try (ZipOutputStream zipOutputStream = new ZipOutputStream(new FileOutputStream(INPUTFILE_PARQUET_ZIPPED))) {
+				zipOutputStream.putNextEntry(new ZipEntry(parquetFile.getName()));
+				zipOutputStream.write(FileUtilities.readFileToByteArray(parquetFile));
+			}
+			parquetFile.delete();
+
+			final String mapping = "column_integer='column_integer'; column_varchar='column_varchar'; column_date='column_date'";
+			assertEquals(0, DbImport._main(new String[] { "derby", DERBY_DB_PATH, "-table", "test_tbl", "-import", "~" + File.separator + "temp" + File.separator + "test_tbl.parquet.zip", "-x", "parquet", "-m", mapping }));
+			assertEquals(
+					"ID;COLUMN_BLOB;COLUMN_CLOB;COLUMN_DATE;COLUMN_DOUBLE;COLUMN_INTEGER;COLUMN_TIMESTAMP;COLUMN_VARCHAR\n"
+							+ "1;;;2003-02-01;;123;;\"<test_text>\"\n"
+							+ "2;;;;;;;\n",
+							exportTestTable());
+		} catch (final Exception e) {
+			fail(e.getMessage());
+		}
+	}
+
+	@Test
+	public void testParquetImportCreateTable() {
+		try {
+			writeParquetTestFile(INPUTFILE_PARQUET);
+
+			assertEquals(0, DbImport._main(new String[] { "derby", DERBY_DB_PATH, "-table", "test_tbl", "-import", "~" + File.separator + "temp" + File.separator + "test_tbl.parquet", "-create" }));
+			try (Connection connection = DbUtilities.createConnection(new DbConnectionDefinition(DbVendor.Derby, "", DERBY_DB_PATH, "", null), false)) {
+				// The column types are derived from the Parquet column types
+				final CaseInsensitiveMap<DbColumnType> columnTypes = DbUtilities.getColumnDataTypes(connection, "test_tbl");
+				assertEquals(DbSimpleDataType.Integer, columnTypes.get("column_integer").getSimpleDataType());
+				assertEquals(DbSimpleDataType.Float, columnTypes.get("column_double").getSimpleDataType());
+				assertEquals(DbSimpleDataType.String, columnTypes.get("column_varchar").getSimpleDataType());
+				assertEquals(DbSimpleDataType.Blob, columnTypes.get("column_blob").getSimpleDataType());
+				assertEquals(DbSimpleDataType.DateTime, columnTypes.get("column_timestamp").getSimpleDataType());
+				assertEquals(DbSimpleDataType.Date, columnTypes.get("column_date").getSimpleDataType());
+
+				assertEquals(
+						"COLUMN_BLOB;COLUMN_CLOB;COLUMN_DATE;COLUMN_DOUBLE;COLUMN_INTEGER;COLUMN_TIMESTAMP;COLUMN_VARCHAR\n"
+								+ Utilities.encodeBase64("abc".getBytes(StandardCharsets.UTF_8)) + ";\"<test_text>\";2003-02-01;123.456;123;2003-02-01 11:12:13.0;\"<test_text>\"\n"
+								+ ";;;;;;\n",
+								TestDbUtilities.readout(connection, "SELECT column_blob, column_clob, column_date, column_double, column_integer, column_timestamp, column_varchar FROM test_tbl ORDER BY column_integer", ';', '"').replace(TextUtilities.GERMAN_TEST_STRING.replace("\"", "\"\""), "<test_text>"));
+			}
+		} catch (final Exception e) {
+			fail(e.getMessage());
+		}
+	}
+
+	@Test
+	public void testParquetImportInlineDataRejected() throws Exception {
+		createEmptyTestTable();
+		// Parquet is a binary format, so it cannot be given as inline data
+		assertEquals(1, DbImport._main(new String[] { "derby", DERBY_DB_PATH, "-table", "test_tbl", "-import", "some data", "-data", "-x", "parquet" }));
+	}
+
+	@Test
+	public void testCsvImportTooLongValueSkippedBeforeInsert() {
+		try {
+			createEmptyTestTable();
+
+			// A too long value is rejected by DbImport before the insert, so the batch does not fail, no identity values
+			// are lost and no single mode is needed
+			final StringBuilder dataPart = new StringBuilder();
+			for (int i = 1; i < 25; i++) {
+				dataPart.append(i + "\n");
+			}
+			for (int i = 0; i < 1025; i++) {
+				dataPart.append("a");
+			}
+			dataPart.append("\n");
+			for (int i = 26; i <= 30; i++) {
+				dataPart.append(i + "\n");
+			}
+			FileUtilities.write(INPUTFILE_CSV, ("column_varchar\n" + dataPart.toString()).getBytes(StandardCharsets.UTF_8));
+
+			assertEquals(0, DbImport._main(new String[] {
+					"derby", DERBY_DB_PATH,
+					"-table", "test_tbl",
+					"-import", "~" + File.separator + "temp" + File.separator + "test_tbl.csv",
+					"-m", "column_varchar='column_varchar'",
+					"-batchBlockSize", "10",
+					"-noSingleMode"
+			}));
+
+			final StringBuilder expectedDataPart = new StringBuilder();
+			for (int i = 1; i < 25; i++) {
+				expectedDataPart.append(i + ";;;;;;;" + i + "\n");
+			}
+			for (int i = 26; i <= 30; i++) {
+				expectedDataPart.append((i - 1) + ";;;;;;;" + i + "\n");
+			}
 			assertEquals(
 					"ID;COLUMN_BLOB;COLUMN_CLOB;COLUMN_DATE;COLUMN_DOUBLE;COLUMN_INTEGER;COLUMN_TIMESTAMP;COLUMN_VARCHAR\n"
 							+ expectedDataPart,

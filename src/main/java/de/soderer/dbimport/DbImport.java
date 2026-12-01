@@ -1592,6 +1592,8 @@ public class DbImport extends UpdateableConsoleApplication implements WorkerPare
 			tableNameToImport = tableNameToImport.substring(0, tableNameToImport.length() - 4);
 		} else if (StringUtilities.endsWithIgnoreCase(tableNameToImport, ".kdbx")) {
 			tableNameToImport = tableNameToImport.substring(0, tableNameToImport.length() - 5);
+		} else if (StringUtilities.endsWithIgnoreCase(tableNameToImport, ".parquet")) {
+			tableNameToImport = tableNameToImport.substring(0, tableNameToImport.length() - 8);
 		} else if (StringUtilities.endsWithIgnoreCase(tableNameToImport, ".ods")) {
 			tableNameToImport = tableNameToImport.substring(0, tableNameToImport.length() - 4);
 		} else if (StringUtilities.endsWithIgnoreCase(tableNameToImport, ".sql")) {
