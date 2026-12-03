@@ -6,16 +6,25 @@ import java.awt.Frame;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.datatransfer.Clipboard;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
+import java.awt.event.InputEvent;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.net.URI;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Paths;
+import java.util.List;
 
+import javax.swing.Icon;
 import javax.swing.JCheckBox;
+import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.TransferHandler;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.filechooser.FileNameExtensionFilter;
@@ -159,7 +168,123 @@ public class SqlDdlMigrationDialog extends ModalDialog<Boolean> {
 				checkButtonStatus();
 			}
 		});
+		installFileDropSupport(field);
 		return field;
+	}
+
+	/** Flavor used by Linux/X11 file managers for dragged files (instead of the java file list flavor). */
+	private static final DataFlavor URI_LIST_FLAVOR = createUriListFlavor();
+
+	private static DataFlavor createUriListFlavor() {
+		try {
+			return new DataFlavor("text/uri-list;class=java.lang.String");
+		} catch (@SuppressWarnings("unused") final ClassNotFoundException e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Allows dropping a file (e.g. from the file manager) onto the path field, which then gets the absolute path
+	 * of the dropped file. Text drag and drop, copy and paste keep working via the field's default handler.
+	 */
+	private static void installFileDropSupport(final JTextField field) {
+		final TransferHandler defaultHandler = field.getTransferHandler();
+		field.setTransferHandler(new TransferHandler() {
+			private static final long serialVersionUID = 1L;
+
+			@Override
+			public boolean canImport(final TransferSupport support) {
+				if (isFileDrop(support)) {
+					if (support.isDrop() && (support.getSourceDropActions() & COPY) == COPY) {
+						support.setDropAction(COPY);
+					}
+					return true;
+				} else {
+					return defaultHandler != null && defaultHandler.canImport(support);
+				}
+			}
+
+			@Override
+			public boolean importData(final TransferSupport support) {
+				if (isFileDrop(support)) {
+					final File droppedFile = getDroppedFile(support.getTransferable());
+					if (droppedFile != null) {
+						// setText triggers the document listener, which re-checks the buttons
+						field.setText(droppedFile.getAbsolutePath());
+						field.requestFocusInWindow();
+						return true;
+					} else {
+						return false;
+					}
+				} else {
+					return defaultHandler != null && defaultHandler.importData(support);
+				}
+			}
+
+			@Override
+			public int getSourceActions(final JComponent component) {
+				return defaultHandler == null ? NONE : defaultHandler.getSourceActions(component);
+			}
+
+			@Override
+			public void exportAsDrag(final JComponent component, final InputEvent event, final int action) {
+				if (defaultHandler != null) {
+					defaultHandler.exportAsDrag(component, event, action);
+				}
+			}
+
+			@Override
+			public void exportToClipboard(final JComponent component, final Clipboard clipboard, final int action) {
+				if (defaultHandler != null) {
+					defaultHandler.exportToClipboard(component, clipboard, action);
+				}
+			}
+
+			@Override
+			public Icon getVisualRepresentation(final Transferable transferable) {
+				return defaultHandler == null ? null : defaultHandler.getVisualRepresentation(transferable);
+			}
+		});
+	}
+
+	private static boolean isFileDrop(final TransferHandler.TransferSupport support) {
+		return support.isDataFlavorSupported(DataFlavor.javaFileListFlavor)
+				|| (URI_LIST_FLAVOR != null && support.isDataFlavorSupported(URI_LIST_FLAVOR));
+	}
+
+	/**
+	 * Returns the first dropped regular file, or null if none could be read.
+	 */
+	private static File getDroppedFile(final Transferable transferable) {
+		try {
+			if (transferable.isDataFlavorSupported(DataFlavor.javaFileListFlavor)) {
+				final List<?> files = (List<?>) transferable.getTransferData(DataFlavor.javaFileListFlavor);
+				for (final Object item : files) {
+					if (item instanceof final File file && !file.isDirectory()) {
+						return file;
+					}
+				}
+			} else if (URI_LIST_FLAVOR != null && transferable.isDataFlavorSupported(URI_LIST_FLAVOR)) {
+				final String uriList = (String) transferable.getTransferData(URI_LIST_FLAVOR);
+				for (final String line : uriList.split("\\r?\\n")) {
+					final String trimmedLine = line.trim();
+					if (trimmedLine.isEmpty() || trimmedLine.startsWith("#")) {
+						continue;
+					}
+					try {
+						final File file = new File(new URI(trimmedLine));
+						if (!file.isDirectory()) {
+							return file;
+						}
+					} catch (@SuppressWarnings("unused") final Exception e) {
+						// Not a file URI, try the next entry
+					}
+				}
+			}
+		} catch (@SuppressWarnings("unused") final Exception e) {
+			// Unsupported or unreadable drop data
+		}
+		return null;
 	}
 
 	/**
