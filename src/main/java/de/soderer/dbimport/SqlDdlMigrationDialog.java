@@ -7,8 +7,6 @@ import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Paths;
 
@@ -29,8 +27,6 @@ import de.soderer.swing.modern.ModernUi;
 import de.soderer.swing.modern.QuestionDialog;
 import de.soderer.utilities.LangResources;
 import de.soderer.utilities.StringUtilities;
-import de.soderer.utilities.db.SqlDdlMergeGenerator;
-import de.soderer.utilities.db.SqlDdlMigrationGenerator;
 
 /**
  * Dialog to generate a SQL migration or merge script from two SQL DDL files, which describe the source
@@ -123,9 +119,9 @@ public class SqlDdlMigrationDialog extends ModalDialog<Boolean> {
 
 		getContentArea().add(formPanel);
 
-		generateMigrationButton = addButton(LangResources.get("generateMigration"), null, ButtonStyle.PRIMARY, event -> runMigration(this));
+		generateMigrationButton = addButton(LangResources.get("generateMigration"), null, ButtonStyle.PRIMARY, event -> generate(false));
 		generateMigrationButton.setEnabled(false);
-		generateMergeButton = addButton(LangResources.get("generateMerge"), null, ButtonStyle.SECONDARY, event -> runMerge(this));
+		generateMergeButton = addButton(LangResources.get("generateMerge"), null, ButtonStyle.SECONDARY, event -> generate(true));
 		generateMergeButton.setEnabled(false);
 		addButton(LangResources.get("cancel"), null, ButtonStyle.SECONDARY, event -> dispose());
 
@@ -224,11 +220,7 @@ public class SqlDdlMigrationDialog extends ModalDialog<Boolean> {
 		if (StringUtilities.isBlank(path1) || StringUtilities.isBlank(path2)) {
 			return false;
 		}
-		try {
-			return Paths.get(path1.trim()).toAbsolutePath().normalize().equals(Paths.get(path2.trim()).toAbsolutePath().normalize());
-		} catch (@SuppressWarnings("unused") final InvalidPathException e) {
-			return path1.trim().equals(path2.trim());
-		}
+		return SqlStructureMigration.isSameFile(new File(path1.trim()), new File(path2.trim()));
 	}
 
 	private static boolean isValidPath(final String path) {
@@ -243,95 +235,26 @@ public class SqlDdlMigrationDialog extends ModalDialog<Boolean> {
 		}
 	}
 
-	private void runMigration(final SqlDdlMigrationDialog dialog) {
-		final File sourceFile      = new File(sourceFileField.getText().trim());
-		final File destinationFile = new File(destinationFileField.getText().trim());
-		final File outputFile      = new File(outputFileField.getText().trim());
+	/**
+	 * Writes the migration or merge script and closes the dialog on success.
+	 *
+	 * @param merge true for a merge script, false for a migration script
+	 */
+	private void generate(final boolean merge) {
+		final File outputFile = new File(outputFileField.getText().trim());
+		try {
+			SqlStructureMigration.generate(new File(sourceFileField.getText().trim()), new File(destinationFileField.getText().trim()), outputFile, merge,
+					sortBySchemaCheckBox.isSelected(), sortByTableCheckBox.isSelected(), sortByColumnCheckBox.isSelected());
 
-		if (!sourceFile.exists()) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\nSource file does not exist:\n" + sourceFile.getAbsolutePath())
-							.withDialogStyle(DialogStyle.ERROR).open();
-			return;
-		}
-		if (!destinationFile.exists()) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\nDestination file does not exist:\n" + destinationFile.getAbsolutePath())
-							.withDialogStyle(DialogStyle.ERROR).open();
-			return;
-		}
-		if (outputFile.getParentFile() != null && !outputFile.getParentFile().exists()) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\nOutput directory does not exist:\n" + outputFile.getParent())
-							.withDialogStyle(DialogStyle.ERROR).open();
-			return;
-		}
-
-		try (final FileInputStream srcStream = new FileInputStream(sourceFile);
-				final FileInputStream dstStream = new FileInputStream(destinationFile);
-				final FileOutputStream outStream = new FileOutputStream(outputFile)) {
-
-			SqlDdlMigrationGenerator.diff(srcStream, dstStream, outStream,
-					sortBySchemaCheckBox.isSelected(),
-					sortByTableCheckBox.isSelected(),
-					sortByColumnCheckBox.isSelected());
-
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " OK",
-					"Migration script successfully written to:\n" + outputFile.getAbsolutePath())
+			new QuestionDialog(this, DbImport.APPLICATION_NAME + " OK",
+					(merge ? "Merge DDL" : "Migration script") + " successfully written to:\n" + outputFile.getAbsolutePath())
 							.withDialogStyle(DialogStyle.INFORMATION).withBackgroundColor(ModernUi.SUCCESS_LIGHT).open();
 
 			dispose();
-
+		} catch (final DbImportException e) {
+			new QuestionDialog(this, DbImport.APPLICATION_NAME + " ERROR", "ERROR:\n" + e.getMessage()).withDialogStyle(DialogStyle.ERROR).open();
 		} catch (final Exception e) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\n" + e.getClass().getSimpleName() + ":\n" + e.getMessage())
-							.withDialogStyle(DialogStyle.ERROR).open();
-		}
-	}
-
-	private void runMerge(final SqlDdlMigrationDialog dialog) {
-		final File sourceFile      = new File(sourceFileField.getText().trim());
-		final File destinationFile = new File(destinationFileField.getText().trim());
-		final File outputFile      = new File(outputFileField.getText().trim());
-
-		if (!sourceFile.exists()) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\nSource file does not exist:\n" + sourceFile.getAbsolutePath())
-							.withDialogStyle(DialogStyle.ERROR).open();
-			return;
-		}
-		if (!destinationFile.exists()) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\nDestination file does not exist:\n" + destinationFile.getAbsolutePath())
-							.withDialogStyle(DialogStyle.ERROR).open();
-			return;
-		}
-		if (outputFile.getParentFile() != null && !outputFile.getParentFile().exists()) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\nOutput directory does not exist:\n" + outputFile.getParent())
-							.withDialogStyle(DialogStyle.ERROR).open();
-			return;
-		}
-
-		try (final FileInputStream srcStream = new FileInputStream(sourceFile);
-				final FileInputStream dstStream = new FileInputStream(destinationFile);
-				final FileOutputStream outStream = new FileOutputStream(outputFile)) {
-
-			SqlDdlMergeGenerator.merge(srcStream, dstStream, outStream,
-					sortBySchemaCheckBox.isSelected(),
-					sortByTableCheckBox.isSelected(),
-					sortByColumnCheckBox.isSelected());
-
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " OK",
-					"Merge DDL successfully written to:\n" + outputFile.getAbsolutePath())
-							.withDialogStyle(DialogStyle.INFORMATION).withBackgroundColor(ModernUi.SUCCESS_LIGHT).open();
-
-			dispose();
-
-		} catch (final Exception e) {
-			new QuestionDialog(dialog, DbImport.APPLICATION_NAME + " ERROR",
-					"ERROR:\n" + e.getClass().getSimpleName() + ":\n" + e.getMessage())
-							.withDialogStyle(DialogStyle.ERROR).open();
+			new QuestionDialog(this, DbImport.APPLICATION_NAME + " ERROR", "ERROR:\n" + e.getClass().getSimpleName() + ":\n" + e.getMessage()).withDialogStyle(DialogStyle.ERROR).open();
 		}
 	}
 

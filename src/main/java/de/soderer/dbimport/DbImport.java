@@ -38,6 +38,7 @@ import de.soderer.dbimport.console.CreateTrustStoreMenu;
 import de.soderer.dbimport.console.HelpMenu;
 import de.soderer.dbimport.console.ImportMenu;
 import de.soderer.dbimport.console.PreferencesMenu;
+import de.soderer.dbimport.console.SqlMigrationMenu;
 import de.soderer.dbimport.console.UpdateMenu;
 import de.soderer.network.trustmanager.TrustManagerUtilities;
 import de.soderer.utilities.DateUtilities;
@@ -302,6 +303,9 @@ public class DbImport extends UpdateableConsoleApplication implements WorkerPare
 				} else if ("createtruststore".equals(modeKeyword)) {
 					createTrustStore = true;
 					arguments = Utilities.removeItemAtIndex(arguments, 0);
+				} else if ("sqlmigration".equals(modeKeyword)) {
+					// Works on files only, no database connection parameters are read
+					return sqlMigration(Utilities.removeItemAtIndex(arguments, 0));
 				}
 			}
 
@@ -1225,6 +1229,51 @@ public class DbImport extends UpdateableConsoleApplication implements WorkerPare
 		}
 	}
 
+	/**
+	 * Command line mode "sqlmigration": generates a migration or merge script from two SQL DDL files.
+	 *
+	 * @param arguments sourcefile destinationfile outputfile and the optional flags -merge, -sortbyschema, -sortbytable, -sortbycolumn
+	 * @return 0 on success, 1 on errors
+	 * @throws ParameterException if the parameters are invalid
+	 * @throws Exception if reading, parsing or writing fails
+	 */
+	private static int sqlMigration(final String[] arguments) throws Exception {
+		boolean merge = false;
+		boolean sortBySchema = false;
+		boolean sortByTable = false;
+		boolean sortByColumn = false;
+		final List<String> files = new ArrayList<>();
+		for (final String argument : arguments) {
+			final String lowerCaseArgument = argument.toLowerCase(Locale.ROOT);
+			if ("-merge".equals(lowerCaseArgument)) {
+				merge = true;
+			} else if ("-sortbyschema".equals(lowerCaseArgument)) {
+				sortBySchema = true;
+			} else if ("-sortbytable".equals(lowerCaseArgument)) {
+				sortByTable = true;
+			} else if ("-sortbycolumn".equals(lowerCaseArgument)) {
+				sortByColumn = true;
+			} else if (argument.startsWith("-")) {
+				throw new ParameterException(argument, "Invalid parameter for sqlmigration");
+			} else {
+				files.add(argument);
+			}
+		}
+		if (files.size() != 3) {
+			throw new ParameterException("sqlmigration", "Expected parameters: sourcefile destinationfile outputfile [-merge] [-sortbyschema] [-sortbytable] [-sortbycolumn]");
+		}
+
+		final File outputFile = new File(Utilities.replaceUsersHome(files.get(2)));
+		try {
+			SqlStructureMigration.generate(new File(Utilities.replaceUsersHome(files.get(0))), new File(Utilities.replaceUsersHome(files.get(1))), outputFile, merge, sortBySchema, sortByTable, sortByColumn);
+		} catch (final DbImportException e) {
+			System.err.println(e.getMessage());
+			return 1;
+		}
+		System.out.println((merge ? "Merge DDL" : "Migration script") + " written to file '" + outputFile.getAbsolutePath() + "'");
+		return 0;
+	}
+
 	private static int connectionTest(final ConnectionTestDefinition connectionTestDefinition) {
 		int returnCode = 0;
 		int connectionCheckCount = 0;
@@ -1412,6 +1461,9 @@ public class DbImport extends UpdateableConsoleApplication implements WorkerPare
 
 			final CreateTrustStoreMenu createTrustStoreMenu = new CreateTrustStoreMenu(mainMenu, importMenu.getDbImportDefinition());
 			createTrustStoreMenu.setConnectionTestDefinition(connectionTestDefinition);
+
+			@SuppressWarnings("unused")
+			final SqlMigrationMenu sqlMigrationMenu = new SqlMigrationMenu(mainMenu);
 
 			@SuppressWarnings("unused")
 			final ConsoleMenu updateMenu = new UpdateMenu(mainMenu);
