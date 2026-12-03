@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
+import java.util.function.Consumer;
 
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
@@ -38,7 +39,6 @@ import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ImageIcon;
 import javax.swing.JCheckBox;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JPasswordField;
@@ -57,6 +57,8 @@ import de.soderer.dbimport.DbImportDefinition.DuplicateMode;
 import de.soderer.dbimport.DbImportDefinition.ImportMode;
 import de.soderer.network.NetworkUtilities;
 import de.soderer.network.trustmanager.TrustManagerUtilities;
+import de.soderer.swing.FileDropSupport;
+import de.soderer.swing.SwingDialogUtilities;
 import de.soderer.swing.modern.Button;
 import de.soderer.swing.modern.ButtonStyle;
 import de.soderer.swing.modern.Card;
@@ -368,6 +370,8 @@ public class DbImportGui extends UpdateableGuiApplication {
 			}
 		});
 		dbNamePanel.add(dbNameField);
+		// Database file (SQLite, HSQL) or directory (Derby) can be dropped from the file manager
+		FileDropSupport.install(dbNameField, FileDropSupport.Accept.FILES_AND_DIRECTORIES, droppedFile -> checkButtonStatus());
 		mandatoryParameterPanel.add(dbNamePanel);
 
 		// User Panel
@@ -436,6 +440,7 @@ public class DbImportGui extends UpdateableGuiApplication {
 			}
 		});
 		trustStoreFilePathPanel.add(trustStoreFilePathField);
+		FileDropSupport.install(trustStoreFilePathField, FileDropSupport.Accept.FILES, droppedFile -> checkButtonStatus());
 
 		trustStoreFileButton = createFieldButton(IconKind.FOLDER, LangResources.get("browse"));
 		trustStoreFileButton.addActionListener(new ActionListener() {
@@ -548,6 +553,13 @@ public class DbImportGui extends UpdateableGuiApplication {
 		final JScrollPane importFilePathOrDataScrollpane = new JScrollPane(importFilePathOrDataField);
 		importFilePathOrDataScrollpane.setPreferredSize(new Dimension(175, 50));
 		importFilePathPanel.add(importFilePathOrDataScrollpane);
+		// Same as the browse button: a dropped file is no inline data
+		FileDropSupport.install(importFilePathOrDataField, FileDropSupport.Accept.FILES, new Consumer<File>() {
+			@Override
+			public void accept(final File droppedFile) {
+				inlineDataBox.setSelected(false);
+			}
+		});
 		mandatoryParameterPanel.add(importFilePathPanel);
 
 		final Button browseButton = createFieldButton(IconKind.FOLDER, LangResources.get("browse"));
@@ -627,6 +639,7 @@ public class DbImportGui extends UpdateableGuiApplication {
 			}
 		});
 		structureFilePathPanel.add(structureFilePathField);
+		FileDropSupport.install(structureFilePathField, FileDropSupport.Accept.FILES, droppedFile -> checkButtonStatus());
 
 		structureFileButton = createFieldButton(IconKind.FOLDER, LangResources.get("browse"));
 		structureFileButton.addActionListener(new ActionListener() {
@@ -704,6 +717,7 @@ public class DbImportGui extends UpdateableGuiApplication {
 		schemaFilePathField.setToolTipText(LangResources.get("schemaFilePath_help"));
 		schemaFilePathField.setPreferredSize(new Dimension(175, schemaFilePathField.getPreferredSize().height));
 		schemaFilePathPanel.add(schemaFilePathField);
+		FileDropSupport.install(schemaFilePathField, FileDropSupport.Accept.FILES);
 
 		schemaFileButton = createFieldButton(IconKind.FOLDER, LangResources.get("browse"));
 		schemaFileButton.addActionListener(new ActionListener() {
@@ -2245,20 +2259,9 @@ public class DbImportGui extends UpdateableGuiApplication {
 		}
 	}
 
-	private File selectFile(String basePath, final String text) {
-		if (StringUtilities.isBlank(basePath)) {
-			basePath = System.getProperty("user.home");
-		} else if (basePath.contains(File.separator)) {
-			basePath = basePath.substring(0, basePath.lastIndexOf(File.separator));
-		}
-
-		final JFileChooser fileChooser = new JFileChooser(basePath);
-		fileChooser.setDialogTitle(DbImport.APPLICATION_NAME + " " + text);
-		if (JFileChooser.APPROVE_OPTION == fileChooser.showOpenDialog(this)) {
-			return fileChooser.getSelectedFile();
-		} else {
-			return null;
-		}
+	private File selectFile(final String currentPath, final String text) {
+		// Starts in the nearest existing directory of the current path
+		return SwingDialogUtilities.chooseFileToOpen(this, DbImport.APPLICATION_NAME + " " + text, StringUtilities.isBlank(currentPath) ? System.getProperty("user.home") : currentPath);
 	}
 
 	/**

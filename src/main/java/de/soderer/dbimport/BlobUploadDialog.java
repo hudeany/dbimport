@@ -10,13 +10,14 @@ import java.io.File;
 import java.util.concurrent.ExecutionException;
 
 import javax.swing.JComponent;
-import javax.swing.JFileChooser;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 
+import de.soderer.swing.FileDropSupport;
+import de.soderer.swing.SwingDialogUtilities;
 import de.soderer.swing.modern.Button;
 import de.soderer.swing.modern.ButtonStyle;
 import de.soderer.swing.modern.DialogStyle;
@@ -80,6 +81,8 @@ public class BlobUploadDialog extends ModalDialog<Boolean> {
 
 		filePathField = createField(LangResources.get("blobFile_help"));
 		filePathField.setText(lastFilePath == null ? "" : lastFilePath);
+		// The document listener re-checks the buttons after a drop
+		FileDropSupport.install(filePathField, FileDropSupport.Accept.FILES);
 		final Button browseButton = new Button(null, IconKind.FOLDER, ButtonStyle.SECONDARY);
 		browseButton.setPreferredSize(new Dimension(30, 30));
 		browseButton.setToolTipText(LangResources.get("blobFile"));
@@ -214,19 +217,7 @@ public class BlobUploadDialog extends ModalDialog<Boolean> {
 	}
 
 	private File chooseFile(final String currentPath) {
-		String basePath = System.getProperty("user.home");
-		if (StringUtilities.isNotBlank(currentPath)) {
-			final File current = new File(currentPath.trim());
-			if (current.getParentFile() != null && current.getParentFile().exists()) {
-				basePath = current.getParent();
-			}
-		}
-		final JFileChooser chooser = new JFileChooser(basePath);
-		chooser.setDialogTitle(DbImport.APPLICATION_NAME + " - " + LangResources.get("blobFile"));
-		if (JFileChooser.APPROVE_OPTION == chooser.showOpenDialog(this)) {
-			return chooser.getSelectedFile();
-		} else {
-			return null;
-		}
+		// Starts in the nearest existing directory of the current path
+		return SwingDialogUtilities.chooseFileToOpen(this, DbImport.APPLICATION_NAME + " - " + LangResources.get("blobFile"), StringUtilities.isBlank(currentPath) ? System.getProperty("user.home") : currentPath.trim());
 	}
 }
